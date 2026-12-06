@@ -1,0 +1,83 @@
+name: Promote-to-Test
+
+on:
+  workflow_run:
+    workflows: ["CI-Test"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+          cache: sbt
+
+      - uses: sbt/setup-sbt@v1
+
+      - name: Set version tag
+        id: ver
+        run: echo "version=test-${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+
+      - name: Build package
+        run: sbt package
+
+      - name: Collect artifact and checksum
+        run: |
+          mkdir -p dist
+          find target -maxdepth 3 -name "*.jar" -o -maxdepth 3 -name "*.war" | xargs -I{} cp {} dist/
+          cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Tag release
+        run: |
+          git tag "${{ steps.ver.outputs.version }}"
+          git push origin "${{ steps.ver.outputs.version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ steps.ver.outputs.version }}
+          path: dist/
+
+  deploy-test:
+    needs: package
+    runs-on: ubuntu-latest
+    environment: Test
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-${{ needs.package.outputs.version }}
+          path: release
+
+      - name: Verify artifact checksum
+        run: cd release && sha256sum -c SHA256SUMS.txt
+
+      - name: Deploy to Test
+        run: |
+          echo "Deploying ${{ needs.package.outputs.version }} to Test"
+          # TODO: replace with your real deploy command (scp, Jetty copy, etc.)
+
+      - name: Write deployment summary
+        run: |
+          {
+            echo "## Deployed to Test"
+            echo "- Version: ${{ needs.package.outputs.version }}"
+            echo "- Commit: ${{ github.sha }}"
+            echo "- Checksums:"
+            echo '```'
+            cat release/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
