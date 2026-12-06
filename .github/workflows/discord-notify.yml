@@ -1,0 +1,44 @@
+name: Discord-Notify
+
+on:
+  workflow_run:
+    workflows: ["CI-Test", "Promote-to-Test"]
+    types: [completed]
+  workflow_dispatch:
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send message to Discord
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          WF_NAME: ${{ github.event.workflow_run.name || 'Manual test' }}
+          RESULT: ${{ github.event.workflow_run.conclusion || 'success' }}
+          BRANCH: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          RUN_URL: ${{ github.event.workflow_run.html_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+          ACTOR: ${{ github.event.workflow_run.actor.login || github.actor }}
+        run: |
+          if [ -z "$WEBHOOK" ]; then
+            echo "DISCORD_WEBHOOK_URL secret is not set" >&2
+            exit 1
+          fi
+
+          if [ "$RESULT" = "success" ]; then
+            ICON="✅"; COLOR=3066993
+          else
+            ICON="❌"; COLOR=15158332
+          fi
+
+          PAYLOAD=$(jq -n \
+            --arg title "$ICON $WF_NAME: $RESULT" \
+            --arg desc "Repo: ${{ github.repository }}
+          Branch: $BRANCH
+          Commit: ${SHA:0:7}
+          By: $ACTOR" \
+            --arg url "$RUN_URL" \
+            --argjson color "$COLOR" \
+            '{embeds: [{title: $title, description: $desc, url: $url, color: $color}]}')
+
+          curl -fsS -H "Content-Type: application/json" -d "$PAYLOAD" "$WEBHOOK"
