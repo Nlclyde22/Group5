@@ -1,0 +1,22 @@
+name: Discord-Custom-Status
+
+on:
+  workflow_dispatch:
+    inputs:
+      status_message:
+        description: 'Message to send to Discord'
+        required: true
+        default: 'Weekly status check: All test systems operational.'
+
+jobs:
+  send-status:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Post Custom Status to Discord
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          CUSTOM_MSG: ${{ github.event.inputs.status_message }}
+        run: |
+          curl -H "Content-Type: application/json" \
+               -d "{\"content\": \"📢 **Manual Status Update:** $CUSTOM_MSG (Triggered by ${{ github.actor }})\"}" \
+               "$DISCORD_WEBHOOK"
